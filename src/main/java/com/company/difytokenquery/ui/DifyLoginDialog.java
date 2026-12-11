@@ -48,13 +48,15 @@ public class DifyLoginDialog extends JDialog {
         cb.insets = new Insets(4, 4, 4, 4);
         form.add(saveCredentialsCheckBox, cb);
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
         JButton okButton = new JButton("登录");
         JButton cancelButton = new JButton("取消");
+        UiTheme.stylePrimaryButton(okButton);
+        UiTheme.styleSecondaryButton(cancelButton);
         okButton.addActionListener(e -> onOk());
         cancelButton.addActionListener(e -> dispose());
-        buttons.add(okButton);
         buttons.add(cancelButton);
+        buttons.add(okButton);
 
         setLayout(new BorderLayout());
         add(form, BorderLayout.CENTER);

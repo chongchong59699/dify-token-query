@@ -91,4 +91,38 @@ public class ConfigServiceTest {
         assertEquals("", loaded.getDatasources().get(0).getDifyUsername());
         assertEquals("", loaded.getDatasources().get(0).getDifyPassword());
     }
+
+    @Test
+    public void resolveConfigFileShouldUsePlatformConventions() throws Exception {
+        Path home = temporaryFolder.newFolder("fakehome").toPath();
+        Path winPath = ConfigService.resolveConfigFile("Windows 11", home.toString(), home.resolve("AppData").toString(), null);
+        assertTrue(winPath.toString().endsWith("DifyTokenQueryTool" + java.io.File.separator + "config.json"));
+
+        Path macPath = ConfigService.resolveConfigFile("Mac OS X", home.toString(), null, null);
+        assertTrue(macPath.toString().contains("Library") && macPath.toString().contains("Application Support"));
+
+        Path linuxPath = ConfigService.resolveConfigFile("Linux", home.toString(), null, home.resolve("xdg").toString());
+        assertTrue(linuxPath.startsWith(home.resolve("xdg")));
+    }
+
+    @Test
+    public void exportWithMaskAndImportShouldPreserveExistingPasswords() throws Exception {
+        Path configFile = temporaryFolder.newFolder("config4").toPath().resolve("config.json");
+        ConfigService service = new ConfigService(configFile);
+        AppConfig config = service.load();
+        config.setTheme("dark");
+        config.getDatasources().get(0).setDifyUsername("ops@example.com");
+        config.getDatasources().get(0).setDifyPassword("secret-dify");
+        service.save(config);
+
+        String maskedJson = service.exportConfigJson(config, true);
+        assertTrue(maskedJson.contains("\"password\" : \"\""));
+        assertTrue(maskedJson.contains("\"difyPassword\" : \"\""));
+
+        int imported = service.importConfigJson(maskedJson, config, true);
+        assertEquals(1, imported);
+        // Local passwords remain intact when importing masked snapshot over existing id.
+        assertEquals("difyai123456", config.getDatasources().get(0).getPassword());
+        assertEquals("secret-dify", config.getDatasources().get(0).getDifyPassword());
+    }
 }

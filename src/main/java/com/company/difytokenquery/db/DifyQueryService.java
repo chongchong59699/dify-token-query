@@ -3,20 +3,31 @@ package com.company.difytokenquery.db;
 import com.company.difytokenquery.model.AppQueryResult;
 import com.company.difytokenquery.parser.TokenParser;
 
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class DifyQueryService {
-    private static final String QUERY_SQL =
-            "select t.token, a.id, a.name, a.mode " +
+    private static final String BATCH_QUERY_SQL =
+            "select t.token, a.id::text as id, a.name, a.mode " +
             "from api_tokens t " +
             "join apps a on a.id = t.app_id " +
-            "where t.token = ?";
+            "where t.token = any(?)";
+
+    private static final String REVERSE_SEARCH_SQL =
+            "select coalesce(t.token, '') as token, a.id::text as id, a.name, a.mode " +
+            "from apps a " +
+            "left join api_tokens t on t.app_id = a.id " +
+            "where a.name ilike ? or a.id::text ilike ? " +
+            "order by a.updated_at desc nulls last, a.name asc " +
+            "limit 200";
 
     private final TokenParser tokenParser = new TokenParser();
 
@@ -43,24 +54,86 @@ public class DifyQueryService {
         for (String token : tokens) {
             if (tokenParser.isValidToken(token)) {
                 validTokens.add(token);
-            } else {
-                results.add(AppQueryResult.invalidToken(token, datasourceName));
             }
         }
 
-        if (validTokens.isEmpty()) {
+        Map<String, AppQueryResult> foundByToken = new HashMap<String, AppQueryResult>();
+        String dbErrorMessage = null;
+        if (!validTokens.isEmpty()) {
+            try (Connection connection = openConnection(datasource);
+                 PreparedStatement statement = connection.prepareStatement(BATCH_QUERY_SQL)) {
+                Array tokenArray = connection.createArrayOf("text", validTokens.toArray(new String[0]));
+                try {
+                    statement.setArray(1, tokenArray);
+                    try (ResultSet resultSet = statement.executeQuery()) {
+                        while (resultSet.next()) {
+                            String token = resultSet.getString("token");
+                            String appId = resultSet.getString("id");
+                            String appName = resultSet.getString("name");
+                            String mode = resultSet.getString("mode");
+                            String appUrl = DatasourceConfig.buildDifyAppUrl(datasource.getDifyFrontendUrl(), appId, mode);
+                            foundByToken.put(token, AppQueryResult.success(
+                                    token, appId, appName, mode, datasourceName, appUrl
+                            ));
+                        }
+                    }
+                } finally {
+                    try {
+                        tokenArray.free();
+                    } catch (SQLException ignored) {
+                        // Some JDBC drivers do not require or support free().
+                    }
+                }
+            } catch (SQLException e) {
+                dbErrorMessage = rootMessage(e);
+            }
+        }
+
+        for (String token : tokens) {
+            if (!tokenParser.isValidToken(token)) {
+                results.add(AppQueryResult.invalidToken(token, datasourceName));
+            } else if (dbErrorMessage != null) {
+                results.add(AppQueryResult.dbError(token, datasourceName, dbErrorMessage));
+            } else if (foundByToken.containsKey(token)) {
+                results.add(foundByToken.get(token));
+            } else {
+                results.add(AppQueryResult.notFound(token, datasourceName));
+            }
+        }
+        return results;
+    }
+
+    /** Reverse lookup: finds apps and their API tokens by app name or app_id keyword. */
+    public List<AppQueryResult> searchByAppKeyword(String keyword, DatasourceConfig datasource) throws SQLException {
+        List<AppQueryResult> results = new ArrayList<AppQueryResult>();
+        if (datasource == null || !datasource.isEnabled()) {
+            throw new SQLException("未选择可用的数据源");
+        }
+        String trimmed = keyword == null ? "" : keyword.trim();
+        if (trimmed.isEmpty()) {
             return results;
         }
-
+        String pattern = "%" + trimmed + "%";
         try (Connection connection = openConnection(datasource);
-             PreparedStatement statement = connection.prepareStatement(QUERY_SQL)) {
-            for (String token : validTokens) {
-                results.add(queryOne(statement, token, datasource));
-            }
-        } catch (SQLException e) {
-            String message = rootMessage(e);
-            for (String token : validTokens) {
-                results.add(AppQueryResult.dbError(token, datasourceName, message));
+             PreparedStatement statement = connection.prepareStatement(REVERSE_SEARCH_SQL)) {
+            statement.setString(1, pattern);
+            statement.setString(2, pattern);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    String token = resultSet.getString("token");
+                    String appId = resultSet.getString("id");
+                    String appName = resultSet.getString("name");
+                    String mode = resultSet.getString("mode");
+                    String appUrl = DatasourceConfig.buildDifyAppUrl(datasource.getDifyFrontendUrl(), appId, mode);
+                    results.add(AppQueryResult.success(
+                            token == null ? "" : token,
+                            appId,
+                            appName,
+                            mode,
+                            datasource.getName(),
+                            appUrl
+                    ));
+                }
             }
         }
         return results;
@@ -74,25 +147,6 @@ public class DifyQueryService {
             if (!connection.isValid(5)) {
                 throw new SQLException("数据库连接不可用");
             }
-        }
-    }
-
-    private AppQueryResult queryOne(PreparedStatement statement, String token, DatasourceConfig datasource) throws SQLException {
-        statement.clearParameters();
-        statement.setString(1, token);
-        try (ResultSet resultSet = statement.executeQuery()) {
-            if (resultSet.next()) {
-                String appId = resultSet.getString("id");
-                return AppQueryResult.success(
-                        token,
-                        appId,
-                        resultSet.getString("name"),
-                        resultSet.getString("mode"),
-                        datasource.getName(),
-                        DatasourceConfig.buildDifyConfigurationUrl(datasource.getDifyFrontendUrl(), appId)
-                );
-            }
-            return AppQueryResult.notFound(token, datasource.getName());
         }
     }
 

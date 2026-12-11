@@ -1,0 +1,89 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build JDK 8 Package & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 8 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+
+      - name: Build and run tests
+        run: mvn -B clean package
+
+      - name: Assemble release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          STAGE="dist/dify-token-query-tool-${TAG}"
+          mkdir -p "${STAGE}"
+
+          cp target/dify-token-query-tool.jar "${STAGE}/dify-token-query-tool.jar"
+          cp run.bat "${STAGE}/run.bat"
+          cp run.sh "${STAGE}/run.sh"
+          chmod +x "${STAGE}/run.sh"
+
+          # Standalone shaded JAR for direct download
+          cp target/dify-token-query-tool.jar "dist/dify-token-query-tool-${TAG}.jar"
+
+          # Cross-platform portable archives
+          (
+            cd dist
+            zip -r "dify-token-query-tool-${TAG}.zip" "dify-token-query-tool-${TAG}"
+            tar -czf "dify-token-query-tool-${TAG}.tar.gz" "dify-token-query-tool-${TAG}"
+            sha256sum \
+              "dify-token-query-tool-${TAG}.jar" \
+              "dify-token-query-tool-${TAG}.zip" \
+              "dify-token-query-tool-${TAG}.tar.gz" > SHA256SUMS.txt
+          )
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          printf '%s\n' \
+            "## Dify 运维小助手 ${TAG}" \
+            "" \
+            "### 运行方式（需要 JDK / JRE 8 及以上，双屏高分屏推荐 JDK 17+）" \
+            "- **Windows**：下载 \`dify-token-query-tool-${TAG}.zip\` 解压后双击 \`run.bat\`" \
+            "- **macOS / Linux**：下载 \`dify-token-query-tool-${TAG}.tar.gz\` 解压后执行 \`./run.sh\`" \
+            "- **直接运行 JAR**：\`java -Dfile.encoding=UTF-8 -jar dify-token-query-tool-${TAG}.jar\`" \
+            > dist/RELEASE_NOTES.md
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "dist/dify-token-query-tool-${TAG}.jar" \
+              "dist/dify-token-query-tool-${TAG}.zip" \
+              "dist/dify-token-query-tool-${TAG}.tar.gz" \
+              "dist/SHA256SUMS.txt" \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              "dist/dify-token-query-tool-${TAG}.jar" \
+              "dist/dify-token-query-tool-${TAG}.zip" \
+              "dist/dify-token-query-tool-${TAG}.tar.gz" \
+              "dist/SHA256SUMS.txt" \
+              --title "Dify 运维小助手 ${TAG}" \
+              --notes-file dist/RELEASE_NOTES.md \
+              --generate-notes
+          fi

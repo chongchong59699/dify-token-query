@@ -45,6 +45,16 @@ public class ResultTableModel extends AbstractTableModel {
     }
 
     @Override
+    public boolean isCellEditable(int rowIndex, int columnIndex) {
+        return columnIndex != CONFIGURATION_COLUMN && columnIndex != COPY_CONFIGURATION_COLUMN;
+    }
+
+    @Override
+    public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
+        // Read-only table: editable flag only enables double-click text selection for copying.
+    }
+
+    @Override
     public Object getValueAt(int rowIndex, int columnIndex) {
         AppQueryResult result = results.get(rowIndex);
         switch (columnIndex) {

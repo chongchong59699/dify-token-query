@@ -4,11 +4,12 @@ import com.company.difytokenquery.config.AppConfig;
 import com.company.difytokenquery.config.ConfigService;
 import com.company.difytokenquery.db.DatasourceConfig;
 import com.company.difytokenquery.db.DifyQueryService;
-import com.company.difytokenquery.model.AppQueryResult;
-import com.company.difytokenquery.model.QueryStatus;
-import com.company.difytokenquery.parser.TokenParser;
+import com.formdev.flatlaf.FlatClientProperties;
 
 import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
@@ -18,280 +19,427 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JSplitPane;
-import javax.swing.JTable;
-import javax.swing.JTextArea;
-import javax.swing.ListSelectionModel;
+import javax.swing.JToggleButton;
+import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
-import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
 import java.awt.Component;
-import java.awt.Cursor;
-import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Toolkit;
-import java.awt.datatransfer.StringSelection;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.io.IOException;
-import java.net.URI;
 import java.sql.SQLException;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.List;
+import java.util.Collections;
 import java.util.Set;
 
+/** Unified single-window modern desktop workbench for Dify operations. */
 public class MainFrame extends JFrame {
+    private static final String CARD_TOKEN = "TOKEN";
+    private static final String CARD_BATCH = "BATCH";
+    private static final String CARD_DB = "DB";
+    private static final String CARD_ENV = "ENV";
+
     private final ConfigService configService;
     private final DifyQueryService queryService;
-    private final TokenParser tokenParser = new TokenParser();
 
     private AppConfig config;
     private final JComboBox<DatasourceConfig> datasourceComboBox = new JComboBox<DatasourceConfig>();
-    private final JTextArea tokenTextArea = new JTextArea();
-    private final ResultTableModel resultTableModel = new ResultTableModel();
-    private final JTable resultTable = new JTable(resultTableModel);
-    private final JLabel statusLabel = new JLabel("就绪");
+    private final JLabel connIndicatorLabel = new JLabel("未检测");
+    private final JButton testConnButton = new JButton("测试连接");
+    private final JButton themeToggleButton = new JButton();
 
-    private final JButton parseButton = new JButton("解析Token");
-    private final JButton queryButton = new JButton("查询");
-    private final JButton clearButton = new JButton("清空");
-    private final JButton copySelectedButton = new JButton("复制选中");
-    private final JButton copyAllButton = new JButton("复制全部");
-    private final JButton manageDatasourceButton = new JButton("管理Dify");
-    private final JButton testConnectionButton = new JButton("测试连接");
-    private final JButton databaseExplorerButton = new JButton("数据库查询");
-    private final JButton batchReplaceModelButton = new JButton("批量换模型");
+    private final JToggleButton navTokenBtn = createNavButton("Token 查询", UiIcons.Kind.SEARCH);
+    private final JToggleButton navBatchBtn = createNavButton("批量换模型", UiIcons.Kind.SWAP);
+    private final JToggleButton navDbBtn = createNavButton("数据库查询", UiIcons.Kind.DATABASE);
+    private final JToggleButton navEnvBtn = createNavButton("Dify 环境", UiIcons.Kind.SETTINGS);
+
+    private final CardLayout cardLayout = new CardLayout();
+    private final JPanel workspacePanel = new JPanel(cardLayout) {
+        @Override
+        public Color getBackground() {
+            return UiTheme.appBackground();
+        }
+    };
+
+    private TokenQueryPanel tokenQueryPanel;
+    private BatchModelReplacePanel batchModelReplacePanel;
+    private DatabaseExplorerPanel databaseExplorerPanel;
+    private DatasourceManagerPanel datasourceManagerPanel;
+
+    private final JLabel statusLabel = new JLabel("就绪");
+    private final JLabel envHintLabel = new JLabel("");
+    private boolean suppressingComboEvent = false;
+    private String activeCard = CARD_TOKEN;
 
     public MainFrame(ConfigService configService, DifyQueryService queryService) {
         this.configService = configService;
         this.queryService = queryService;
+        loadInitialConfig();
         initComponents();
-        loadConfig();
+        refreshDatasourceComboBox(null);
+        switchToCard(CARD_TOKEN);
+    }
+
+    private void loadInitialConfig() {
+        try {
+            config = configService.load();
+        } catch (IOException e) {
+            config = ConfigService.createDefaultConfig();
+        }
+        UiTheme.setup(config.getTheme());
     }
 
     private void initComponents() {
-        setTitle("Dify Token 查询工具");
+        setTitle("Dify 运维小助手");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setPreferredSize(calculateDefaultWindowSize());
-        setMinimumSize(new Dimension(1100, 760));
+        setMinimumSize(new Dimension(1120, 740));
         setSize(calculateDefaultWindowSize());
         setLocationRelativeTo(null);
 
+        // --- Header Bar ---
+        JPanel headerBar = new JPanel(new BorderLayout(12, 0)) {
+            @Override
+            public Color getBackground() {
+                return UiTheme.cardBackground();
+            }
+
+            @Override
+            public void updateUI() {
+                super.updateUI();
+                setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 0, 1, 0, UiTheme.borderColor()),
+                        BorderFactory.createEmptyBorder(8, 16, 8, 16)
+                ));
+            }
+        };
+        headerBar.setOpaque(true);
+        headerBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, UiTheme.borderColor()),
+                BorderFactory.createEmptyBorder(8, 16, 8, 16)
+        ));
+
+        JPanel brandPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        brandPanel.setOpaque(false);
+        JLabel logoLabel = new JLabel(UiIcons.of(UiIcons.Kind.LOGO, 24));
+        JLabel titleLabel = new JLabel("Dify 运维小助手");
+        titleLabel.setFont(UiTheme.titleFont());
+        brandPanel.add(logoLabel);
+        brandPanel.add(titleLabel);
+
+        datasourceComboBox.setPrototypeDisplayValue(prototypeDatasource());
         datasourceComboBox.setRenderer(new DefaultListCellRenderer() {
             @Override
             public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
-                Component component = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                Component comp = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
                 if (value instanceof DatasourceConfig) {
-                    DatasourceConfig datasource = (DatasourceConfig) value;
-                    String text = datasource.getName();
-                    if (!datasource.isEnabled()) {
-                        text += "（禁用）";
-                    }
-                    setText(text);
+                    DatasourceConfig ds = (DatasourceConfig) value;
+                    setText(ds.isEnabled() ? ds.getName() : ds.getName() + "（禁用）");
                 }
-                return component;
+                return comp;
+            }
+        });
+        datasourceComboBox.addActionListener(e -> {
+            if (!suppressingComboEvent) {
+                onDatasourceChanged();
             }
         });
 
-        JPanel topPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        topPanel.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
-        topPanel.add(new JLabel("Dify配置"));
-        datasourceComboBox.setPrototypeDisplayValue(prototypeDatasource());
-        topPanel.add(datasourceComboBox);
-        topPanel.add(manageDatasourceButton);
-        topPanel.add(testConnectionButton);
-        topPanel.add(databaseExplorerButton);
-        topPanel.add(batchReplaceModelButton);
+        connIndicatorLabel.setFont(UiTheme.smallFont());
+        connIndicatorLabel.setIcon(UiIcons.statusDot(UiTheme.mutedTextColor(), 10));
+        UiTheme.styleSecondaryButton(testConnButton);
+        testConnButton.addActionListener(e -> testCurrentConnection());
 
-        tokenTextArea.setLineWrap(true);
-        tokenTextArea.setWrapStyleWord(true);
-        tokenTextArea.setRows(9);
-        JScrollPane tokenScrollPane = new JScrollPane(tokenTextArea);
-        tokenScrollPane.setBorder(BorderFactory.createTitledBorder("粘贴包含 API Token 的文本"));
-        tokenScrollPane.setMinimumSize(new Dimension(0, 190));
-        tokenScrollPane.setPreferredSize(new Dimension(0, 240));
+        updateThemeButtonAppearance();
+        UiTheme.styleSecondaryButton(themeToggleButton);
+        themeToggleButton.addActionListener(e -> toggleTheme());
 
-        JPanel actionPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        actionPanel.add(parseButton);
-        actionPanel.add(queryButton);
-        actionPanel.add(clearButton);
-        actionPanel.add(copySelectedButton);
-        actionPanel.add(copyAllButton);
+        JPanel headerRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        headerRight.setOpaque(false);
+        headerRight.add(new JLabel("当前环境："));
+        headerRight.add(datasourceComboBox);
+        headerRight.add(connIndicatorLabel);
+        headerRight.add(testConnButton);
+        headerRight.add(themeToggleButton);
 
-        JPanel inputPanel = new JPanel(new BorderLayout(4, 4));
-        inputPanel.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
-        inputPanel.add(tokenScrollPane, BorderLayout.CENTER);
-        inputPanel.add(actionPanel, BorderLayout.SOUTH);
+        headerBar.add(brandPanel, BorderLayout.WEST);
+        headerBar.add(headerRight, BorderLayout.EAST);
 
-        resultTable.setAutoCreateRowSorter(true);
-        resultTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-        resultTable.setRowHeight(26);
-        resultTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        resultTable.getColumnModel().getColumn(0).setPreferredWidth(270);
-        resultTable.getColumnModel().getColumn(1).setPreferredWidth(300);
-        resultTable.getColumnModel().getColumn(2).setPreferredWidth(250);
-        resultTable.getColumnModel().getColumn(3).setPreferredWidth(110);
-        resultTable.getColumnModel().getColumn(4).setPreferredWidth(160);
-        resultTable.getColumnModel().getColumn(5).setPreferredWidth(100);
-        resultTable.getColumnModel().getColumn(6).setPreferredWidth(80);
-        resultTable.getColumnModel().getColumn(6).setCellRenderer(new ConfigurationLinkRenderer());
-        resultTable.getColumnModel().getColumn(7).setPreferredWidth(100);
-        resultTable.getColumnModel().getColumn(7).setCellRenderer(new ConfigurationLinkRenderer());
-        resultTable.getColumnModel().getColumn(8).setPreferredWidth(420);
-        JScrollPane tableScrollPane = new JScrollPane(resultTable);
-        tableScrollPane.setBorder(BorderFactory.createTitledBorder("查询结果"));
-
-        JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT, inputPanel, tableScrollPane);
-        splitPane.setResizeWeight(0.32);
-        splitPane.setDividerLocation(300);
-        splitPane.setBorder(BorderFactory.createEmptyBorder());
-
-        JPanel bottomPanel = new JPanel(new BorderLayout());
-        bottomPanel.setBorder(BorderFactory.createEmptyBorder(4, 10, 8, 10));
-        bottomPanel.add(statusLabel, BorderLayout.WEST);
-
-        setLayout(new BorderLayout());
-        add(topPanel, BorderLayout.NORTH);
-        add(splitPane, BorderLayout.CENTER);
-        add(bottomPanel, BorderLayout.SOUTH);
-
-        bindActions();
-    }
-
-    private void bindActions() {
-        manageDatasourceButton.addActionListener(e -> openDatasourceManager());
-        testConnectionButton.addActionListener(e -> testCurrentConnection());
-        databaseExplorerButton.addActionListener(e -> openDatabaseExplorer());
-        batchReplaceModelButton.addActionListener(e -> openBatchModelReplace());
-        parseButton.addActionListener(e -> parseTokens());
-        queryButton.addActionListener(e -> queryTokens());
-        clearButton.addActionListener(e -> clearAll());
-        copySelectedButton.addActionListener(e -> copySelectedRows());
-        copyAllButton.addActionListener(e -> copyAllRows());
-        resultTable.addMouseListener(new MouseAdapter() {
+        // --- Left Sidebar ---
+        JPanel sidebar = new JPanel(new BorderLayout()) {
             @Override
-            public void mouseClicked(MouseEvent e) {
-                handleConfigurationActionAt(e);
+            public Color getBackground() {
+                return UiTheme.sidebarBackground();
             }
-        });
-        resultTable.addMouseMotionListener(new MouseAdapter() {
+
             @Override
-            public void mouseMoved(MouseEvent e) {
-                resultTable.setCursor(isConfigurationActionAt(e) ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
+            public void updateUI() {
+                super.updateUI();
+                setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 0, 0, 1, UiTheme.borderColor()),
+                        BorderFactory.createEmptyBorder(14, 10, 12, 10)
+                ));
             }
-        });
-    }
+        };
+        sidebar.setOpaque(true);
+        sidebar.setPreferredSize(new Dimension(178, 0));
+        sidebar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 0, 1, UiTheme.borderColor()),
+                BorderFactory.createEmptyBorder(14, 10, 12, 10)
+        ));
 
-    private void loadConfig() {
-        try {
-            config = configService.load();
-            refreshDatasourceComboBox();
-            statusLabel.setText("配置文件：" + configService.getConfigFile());
-        } catch (IOException e) {
-            config = ConfigService.createDefaultConfig();
-            refreshDatasourceComboBox();
-            JOptionPane.showMessageDialog(this, e.getMessage(), "加载配置失败", JOptionPane.ERROR_MESSAGE);
-        }
-    }
+        JPanel navList = new JPanel();
+        navList.setOpaque(false);
+        navList.setLayout(new BoxLayout(navList, BoxLayout.Y_AXIS));
+        ButtonGroup navGroup = new ButtonGroup();
+        navGroup.add(navTokenBtn);
+        navGroup.add(navBatchBtn);
+        navGroup.add(navDbBtn);
+        navGroup.add(navEnvBtn);
 
-    private void refreshDatasourceComboBox() {
-        DefaultComboBoxModel<DatasourceConfig> model = new DefaultComboBoxModel<DatasourceConfig>();
-        if (config != null && config.getDatasources() != null) {
-            for (DatasourceConfig datasource : config.getDatasources()) {
-                model.addElement(datasource);
+        navList.add(navTokenBtn);
+        navList.add(Box.createVerticalStrut(6));
+        navList.add(navBatchBtn);
+        navList.add(Box.createVerticalStrut(6));
+        navList.add(navDbBtn);
+        navList.add(Box.createVerticalStrut(6));
+        navList.add(navEnvBtn);
+
+        navTokenBtn.addActionListener(e -> switchToCard(CARD_TOKEN));
+        navBatchBtn.addActionListener(e -> switchToCard(CARD_BATCH));
+        navDbBtn.addActionListener(e -> switchToCard(CARD_DB));
+        navEnvBtn.addActionListener(e -> switchToCard(CARD_ENV));
+
+        JLabel footerTip = new JLabel("<html><span style='font-size:10px'>跨平台桌面版 · JDK 8+<br/>数据与备份全部本地存储</span></html>") {
+            @Override
+            public Color getForeground() {
+                return UiTheme.mutedTextColor();
             }
-        }
-        datasourceComboBox.setModel(model);
-        selectDefaultDatasource();
-    }
+        };
+        footerTip.setBorder(BorderFactory.createEmptyBorder(8, 8, 2, 4));
 
-    private void selectDefaultDatasource() {
-        if (config == null || config.getDefaultDatasourceId() == null) {
-            return;
-        }
-        for (int i = 0; i < datasourceComboBox.getItemCount(); i++) {
-            DatasourceConfig datasource = datasourceComboBox.getItemAt(i);
-            if (config.getDefaultDatasourceId().equals(datasource.getId())) {
-                datasourceComboBox.setSelectedIndex(i);
-                return;
-            }
-        }
-    }
+        sidebar.add(navList, BorderLayout.NORTH);
+        sidebar.add(footerTip, BorderLayout.SOUTH);
 
-    private void openDatasourceManager() {
-        DatasourceManagerDialog dialog = new DatasourceManagerDialog(this, config, configService, queryService);
-        dialog.setVisible(true);
-        if (dialog.isChanged()) {
-            loadConfig();
-        }
-    }
-
-    private void openBatchModelReplace() {
-        DatasourceConfig datasource = getSelectedDatasource();
-        if (datasource == null) {
-            JOptionPane.showMessageDialog(this, "请先选择Dify配置", "批量换模型", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        Set<String> preselectedAppIds = collectAppIdsFromResultTable();
-        BatchModelReplaceFrame frame = new BatchModelReplaceFrame(
-                this,
-                datasource,
+        // --- Workspace Panels ---
+        DatasourceConfig initialDs = resolveDefaultDatasource();
+        tokenQueryPanel = new TokenQueryPanel(
+                queryService,
+                this::getSelectedDatasource,
+                this::setStatusText,
+                this::openBatchReplaceWithApps
+        );
+        batchModelReplacePanel = new BatchModelReplacePanel(
+                initialDs,
                 config,
                 configService,
-                preselectedAppIds,
-                this::loadConfig
+                Collections.<String>emptySet(),
+                this::reloadConfigQuietly,
+                this::setStatusText
         );
-        frame.setVisible(true);
+        databaseExplorerPanel = new DatabaseExplorerPanel(initialDs, this::setStatusText);
+        datasourceManagerPanel = new DatasourceManagerPanel(
+                config,
+                configService,
+                queryService,
+                this::onConfigUpdatedFromManager,
+                this::setStatusText
+        );
+
+        workspacePanel.setOpaque(true);
+        workspacePanel.setBorder(BorderFactory.createEmptyBorder(12, 14, 10, 14));
+        workspacePanel.add(tokenQueryPanel, CARD_TOKEN);
+        workspacePanel.add(batchModelReplacePanel, CARD_BATCH);
+        workspacePanel.add(databaseExplorerPanel, CARD_DB);
+        workspacePanel.add(datasourceManagerPanel, CARD_ENV);
+
+        // --- Status Bar ---
+        JPanel statusBar = new JPanel(new BorderLayout(12, 0)) {
+            @Override
+            public Color getBackground() {
+                return UiTheme.cardBackground();
+            }
+
+            @Override
+            public void updateUI() {
+                super.updateUI();
+                setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(1, 0, 0, 0, UiTheme.borderColor()),
+                        BorderFactory.createEmptyBorder(5, 14, 6, 14)
+                ));
+            }
+        };
+        statusBar.setOpaque(true);
+        statusBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, UiTheme.borderColor()),
+                BorderFactory.createEmptyBorder(5, 14, 6, 14)
+        ));
+        statusLabel.setFont(UiTheme.smallFont());
+        envHintLabel.setFont(UiTheme.smallFont());
+        envHintLabel.setForeground(UiTheme.mutedTextColor());
+        statusBar.add(statusLabel, BorderLayout.WEST);
+        statusBar.add(envHintLabel, BorderLayout.EAST);
+
+        setLayout(new BorderLayout());
+        add(headerBar, BorderLayout.NORTH);
+        add(sidebar, BorderLayout.WEST);
+        add(workspacePanel, BorderLayout.CENTER);
+        add(statusBar, BorderLayout.SOUTH);
+
+        setStatusText("已加载配置：" + configService.getConfigFile());
     }
 
-    private Set<String> collectAppIdsFromResultTable() {
-        Set<String> appIds = new LinkedHashSet<String>();
-        int[] selectedRows = resultTable.getSelectedRows();
-        if (selectedRows != null && selectedRows.length > 0) {
-            for (int viewRow : selectedRows) {
-                int modelRow = resultTable.convertRowIndexToModel(viewRow);
-                AppQueryResult r = resultTableModel.getResultAt(modelRow);
-                if (r.getStatus() == QueryStatus.SUCCESS && r.getAppId() != null && !r.getAppId().trim().isEmpty()) {
-                    appIds.add(r.getAppId().trim());
+    private JToggleButton createNavButton(String text, UiIcons.Kind iconKind) {
+        JToggleButton btn = new JToggleButton(text, UiIcons.of(iconKind, 16));
+        btn.setHorizontalAlignment(SwingConstants.LEFT);
+        btn.setIconTextGap(10);
+        btn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        btn.setPreferredSize(new Dimension(156, 38));
+        btn.setFocusPainted(false);
+        btn.putClientProperty(FlatClientProperties.STYLE,
+                "arc: 8; borderWidth: 0; margin: 6,12,6,12; "
+                        + "background: null; "
+                        + "selectedBackground: #2563EB; selectedForeground: #FFFFFF; "
+                        + "hoverBackground: rgba(37, 99, 235, 0.10)");
+        return btn;
+    }
+
+    private void switchToCard(String card) {
+        activeCard = card;
+        cardLayout.show(workspacePanel, card);
+        navTokenBtn.setSelected(CARD_TOKEN.equals(card));
+        navBatchBtn.setSelected(CARD_BATCH.equals(card));
+        navDbBtn.setSelected(CARD_DB.equals(card));
+        navEnvBtn.setSelected(CARD_ENV.equals(card));
+
+        if (CARD_BATCH.equals(card)) {
+            batchModelReplacePanel.ensureLoaded();
+        } else if (CARD_DB.equals(card)) {
+            databaseExplorerPanel.ensureLoaded();
+        }
+    }
+
+    private void openBatchReplaceWithApps(Set<String> appIds) {
+        switchToCard(CARD_BATCH);
+        batchModelReplacePanel.applyPreselectedApps(appIds);
+    }
+
+    private void toggleTheme() {
+        String nextTheme = UiTheme.isDarkMode() ? "light" : "dark";
+        config.setTheme(nextTheme);
+        UiTheme.setup(nextTheme);
+        updateThemeButtonAppearance();
+        databaseExplorerPanel.refreshEditorThemes();
+        try {
+            configService.save(config);
+        } catch (IOException ignored) {
+            // Do not interrupt theme switch.
+        }
+        repaint();
+    }
+
+    private void updateThemeButtonAppearance() {
+        if (UiTheme.isDarkMode()) {
+            themeToggleButton.setText("浅色");
+            themeToggleButton.setIcon(UiIcons.of(UiIcons.Kind.SUN, 15));
+            themeToggleButton.setToolTipText("切换为浅色主题");
+        } else {
+            themeToggleButton.setText("深色");
+            themeToggleButton.setIcon(UiIcons.of(UiIcons.Kind.MOON, 15));
+            themeToggleButton.setToolTipText("切换为深色主题");
+        }
+    }
+
+    private void onConfigUpdatedFromManager() {
+        DatasourceConfig current = getSelectedDatasource();
+        String prevId = current == null ? null : current.getId();
+        refreshDatasourceComboBox(prevId);
+        onDatasourceChanged();
+    }
+
+    private void reloadConfigQuietly() {
+        try {
+            DatasourceConfig current = getSelectedDatasource();
+            String prevId = current == null ? null : current.getId();
+            config = configService.load();
+            datasourceManagerPanel.setConfig(config);
+            refreshDatasourceComboBox(prevId);
+        } catch (IOException ignored) {
+            // Ignore reload failures after background credential saves.
+        }
+    }
+
+    private void refreshDatasourceComboBox(String preferredId) {
+        suppressingComboEvent = true;
+        try {
+            DefaultComboBoxModel<DatasourceConfig> model = new DefaultComboBoxModel<DatasourceConfig>();
+            if (config != null && config.getDatasources() != null) {
+                for (DatasourceConfig ds : config.getDatasources()) {
+                    model.addElement(ds);
                 }
             }
-            return appIds;
-        }
-        for (AppQueryResult r : resultTableModel.getResults()) {
-            if (r.getStatus() == QueryStatus.SUCCESS && r.getAppId() != null && !r.getAppId().trim().isEmpty()) {
-                appIds.add(r.getAppId().trim());
+            datasourceComboBox.setModel(model);
+            String targetId = preferredId != null ? preferredId : (config == null ? null : config.getDefaultDatasourceId());
+            if (targetId != null) {
+                for (int i = 0; i < datasourceComboBox.getItemCount(); i++) {
+                    if (targetId.equals(datasourceComboBox.getItemAt(i).getId())) {
+                        datasourceComboBox.setSelectedIndex(i);
+                        break;
+                    }
+                }
             }
+            updateEnvHint();
+        } finally {
+            suppressingComboEvent = false;
         }
-        return appIds;
     }
 
-    private void openDatabaseExplorer() {
-        DatasourceConfig datasource = getSelectedDatasource();
-        if (datasource == null) {
-            JOptionPane.showMessageDialog(this, "请先选择Dify配置", "数据库查询", JOptionPane.WARNING_MESSAGE);
+    private void onDatasourceChanged() {
+        DatasourceConfig selected = getSelectedDatasource();
+        connIndicatorLabel.setText("未检测");
+        connIndicatorLabel.setIcon(UiIcons.statusDot(UiTheme.mutedTextColor(), 10));
+        updateEnvHint();
+
+        batchModelReplacePanel.setDatasource(selected, config);
+        databaseExplorerPanel.setDatasource(selected, CARD_DB.equals(activeCard));
+        if (CARD_BATCH.equals(activeCard)) {
+            batchModelReplacePanel.ensureLoaded();
+        }
+        if (selected != null) {
+            setStatusText("已切换 Dify 环境：" + selected.getName());
+        }
+    }
+
+    private void updateEnvHint() {
+        DatasourceConfig ds = getSelectedDatasource();
+        if (ds == null) {
+            envHintLabel.setText("");
             return;
         }
-        DatabaseExplorerFrame frame = new DatabaseExplorerFrame(this, datasource);
-        frame.setVisible(true);
+        String frontend = ds.getDifyFrontendUrl() == null || ds.getDifyFrontendUrl().isEmpty() ? "未配前端地址" : ds.getDifyFrontendUrl();
+        envHintLabel.setText("PG: " + ds.getHost() + ":" + ds.getPort() + "/" + ds.getDatabase() + "   |   Console: " + frontend);
     }
 
     private void testCurrentConnection() {
-        DatasourceConfig datasource = getSelectedDatasource();
-        if (datasource == null) {
-            JOptionPane.showMessageDialog(this, "请先选择Dify配置", "提示", JOptionPane.WARNING_MESSAGE);
+        final DatasourceConfig ds = getSelectedDatasource();
+        if (ds == null) {
+            JOptionPane.showMessageDialog(this, "请先选择 Dify 环境", "提示", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        setWorking(true, "正在测试连接：" + datasource.getName());
+        testConnButton.setEnabled(false);
+        connIndicatorLabel.setText("检测中...");
+        connIndicatorLabel.setIcon(UiIcons.statusDot(UiTheme.warningColor(), 10));
+        setStatusText("正在测试连接：" + ds.getName() + "...");
+
         new SwingWorker<Void, Void>() {
             private Exception failure;
 
             @Override
             protected Void doInBackground() {
                 try {
-                    queryService.testConnection(datasource);
+                    queryService.testConnection(ds);
                 } catch (SQLException e) {
                     failure = e;
                 }
@@ -300,193 +448,31 @@ public class MainFrame extends JFrame {
 
             @Override
             protected void done() {
-                setWorking(false, failure == null ? "连接成功：" + datasource.getName() : "连接失败：" + failure.getMessage());
+                testConnButton.setEnabled(true);
                 if (failure == null) {
-                    JOptionPane.showMessageDialog(MainFrame.this, "连接成功", "测试连接", JOptionPane.INFORMATION_MESSAGE);
+                    connIndicatorLabel.setText("已连接");
+                    connIndicatorLabel.setIcon(UiIcons.statusDot(UiTheme.successColor(), 10));
+                    setStatusText("数据库连接正常：" + ds.getName());
+                    JOptionPane.showMessageDialog(MainFrame.this, "连接成功：" + ds.getName(), "测试连接", JOptionPane.INFORMATION_MESSAGE);
                 } else {
+                    connIndicatorLabel.setText("连接失败");
+                    connIndicatorLabel.setIcon(UiIcons.statusDot(UiTheme.dangerColor(), 10));
+                    setStatusText("连接失败：" + failure.getMessage());
                     JOptionPane.showMessageDialog(MainFrame.this, failure.getMessage(), "连接失败", JOptionPane.ERROR_MESSAGE);
                 }
             }
         }.execute();
     }
 
-    private void parseTokens() {
-        List<String> tokens = tokenParser.parse(tokenTextArea.getText());
-        if (tokens.isEmpty()) {
-            statusLabel.setText("未解析到符合规则的 token");
-            JOptionPane.showMessageDialog(this, "未解析到符合 app-... 规则的 token", "解析Token", JOptionPane.INFORMATION_MESSAGE);
-            return;
+    private DatasourceConfig resolveDefaultDatasource() {
+        if (config == null || config.getDatasources() == null || config.getDatasources().isEmpty()) {
+            return null;
         }
-        statusLabel.setText("已解析到 " + tokens.size() + " 个 token，点击“查询”获取应用信息");
-        JOptionPane.showMessageDialog(this, "已解析到 " + tokens.size() + " 个 token", "解析Token", JOptionPane.INFORMATION_MESSAGE);
-    }
-
-    private void queryTokens() {
-        List<String> tokens = tokenParser.parse(tokenTextArea.getText());
-        if (tokens.isEmpty()) {
-            statusLabel.setText("未解析到符合规则的 token");
-            JOptionPane.showMessageDialog(this, "未解析到符合 app-... 规则的 token", "查询", JOptionPane.INFORMATION_MESSAGE);
-            return;
+        String defId = config.getDefaultDatasourceId();
+        for (DatasourceConfig ds : config.getDatasources()) {
+            if (ds.getId().equals(defId)) return ds;
         }
-        DatasourceConfig datasource = getSelectedDatasource();
-        if (datasource == null) {
-            JOptionPane.showMessageDialog(this, "请先选择Dify配置", "查询", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        setWorking(true, "正在查询 " + tokens.size() + " 个 token...");
-        new SwingWorker<List<AppQueryResult>, Void>() {
-            @Override
-            protected List<AppQueryResult> doInBackground() {
-                return queryService.query(tokens, datasource);
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    List<AppQueryResult> results = get();
-                    resultTableModel.setResults(results);
-                    statusLabel.setText(buildSummary(results));
-                } catch (Exception e) {
-                    statusLabel.setText("查询失败：" + e.getMessage());
-                    JOptionPane.showMessageDialog(MainFrame.this, e.getMessage(), "查询失败", JOptionPane.ERROR_MESSAGE);
-                } finally {
-                    setWorking(false, statusLabel.getText());
-                }
-            }
-        }.execute();
-    }
-
-    private String buildSummary(List<AppQueryResult> results) {
-        int success = 0;
-        int notFound = 0;
-        int dbError = 0;
-        int invalid = 0;
-        for (AppQueryResult result : results) {
-            if (result.getStatus() == QueryStatus.SUCCESS) {
-                success++;
-            } else if (result.getStatus() == QueryStatus.NOT_FOUND) {
-                notFound++;
-            } else if (result.getStatus() == QueryStatus.DB_ERROR) {
-                dbError++;
-            } else if (result.getStatus() == QueryStatus.INVALID_TOKEN) {
-                invalid++;
-            }
-        }
-        return "查询完成：成功 " + success + "，未找到 " + notFound + "，数据库错误 " + dbError + "，Token无效 " + invalid;
-    }
-
-    private void clearAll() {
-        tokenTextArea.setText("");
-        resultTableModel.setResults(new ArrayList<AppQueryResult>());
-        statusLabel.setText("已清空");
-    }
-
-    private void copySelectedRows() {
-        int[] selectedRows = resultTable.getSelectedRows();
-        if (selectedRows.length == 0) {
-            JOptionPane.showMessageDialog(this, "请先选择要复制的结果行", "复制选中", JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        copyRows(selectedRows);
-    }
-
-    private void copyAllRows() {
-        int rowCount = resultTable.getRowCount();
-        if (rowCount == 0) {
-            JOptionPane.showMessageDialog(this, "当前没有可复制的结果", "复制全部", JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        int[] rows = new int[rowCount];
-        for (int i = 0; i < rowCount; i++) {
-            rows[i] = i;
-        }
-        copyRows(rows);
-    }
-
-    private void copyRows(int[] viewRows) {
-        StringBuilder builder = new StringBuilder();
-        for (int column = 0; column < resultTableModel.getColumnCount(); column++) {
-            if (column > 0) {
-                builder.append('\t');
-            }
-            builder.append(resultTableModel.getColumnName(column));
-        }
-        builder.append(System.lineSeparator());
-
-        for (int viewRow : viewRows) {
-            int modelRow = resultTable.convertRowIndexToModel(viewRow);
-            for (int column = 0; column < resultTableModel.getColumnCount(); column++) {
-                if (column > 0) {
-                    builder.append('\t');
-                }
-                builder.append(resultTableModel.getCopyValueAt(modelRow, column));
-            }
-            builder.append(System.lineSeparator());
-        }
-        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(builder.toString()), null);
-        statusLabel.setText("已复制 " + viewRows.length + " 行");
-    }
-
-    private void handleConfigurationActionAt(MouseEvent event) {
-        int viewColumn = resultTable.columnAtPoint(event.getPoint());
-        if (viewColumn < 0) {
-            return;
-        }
-        int modelColumn = resultTable.convertColumnIndexToModel(viewColumn);
-        boolean openAction = modelColumn == ResultTableModel.CONFIGURATION_COLUMN;
-        boolean copyAction = modelColumn == ResultTableModel.COPY_CONFIGURATION_COLUMN;
-        if (!openAction && !copyAction) {
-            return;
-        }
-
-        int viewRow = resultTable.rowAtPoint(event.getPoint());
-        if (viewRow < 0) {
-            return;
-        }
-        int modelRow = resultTable.convertRowIndexToModel(viewRow);
-        String url = resultTableModel.getResultAt(modelRow).getConfigurationUrl();
-        if (url == null || url.trim().isEmpty()) {
-            return;
-        }
-        if (openAction) {
-            openUrl(url);
-        } else {
-            copyConfigurationUrl(url);
-        }
-    }
-
-    private boolean isConfigurationActionAt(MouseEvent event) {
-        int viewColumn = resultTable.columnAtPoint(event.getPoint());
-        int viewRow = resultTable.rowAtPoint(event.getPoint());
-        if (viewRow < 0 || viewColumn < 0) {
-            return false;
-        }
-        int modelColumn = resultTable.convertColumnIndexToModel(viewColumn);
-        if (modelColumn != ResultTableModel.CONFIGURATION_COLUMN && modelColumn != ResultTableModel.COPY_CONFIGURATION_COLUMN) {
-            return false;
-        }
-        int modelRow = resultTable.convertRowIndexToModel(viewRow);
-        String url = resultTableModel.getResultAt(modelRow).getConfigurationUrl();
-        return url != null && !url.trim().isEmpty();
-    }
-
-    private void copyConfigurationUrl(String url) {
-        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(url), null);
-        statusLabel.setText("已复制编排链接：" + url);
-    }
-
-    private void openUrl(String url) {
-        if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-            JOptionPane.showMessageDialog(this, "当前环境不支持自动打开浏览器：" + url, "打开编排", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        try {
-            Desktop.getDesktop().browse(URI.create(url));
-            statusLabel.setText("已打开编排：" + url);
-        } catch (Exception e) {
-            JOptionPane.showMessageDialog(this, e.getMessage(), "打开编排失败", JOptionPane.ERROR_MESSAGE);
-        }
+        return config.getDatasources().get(0);
     }
 
     private DatasourceConfig getSelectedDatasource() {
@@ -494,48 +480,20 @@ public class MainFrame extends JFrame {
         return item instanceof DatasourceConfig ? (DatasourceConfig) item : null;
     }
 
-    private void setWorking(boolean working, String text) {
-        parseButton.setEnabled(!working);
-        queryButton.setEnabled(!working);
-        clearButton.setEnabled(!working);
-        copySelectedButton.setEnabled(!working);
-        copyAllButton.setEnabled(!working);
-        manageDatasourceButton.setEnabled(!working);
-        testConnectionButton.setEnabled(!working);
-        databaseExplorerButton.setEnabled(!working);
-        batchReplaceModelButton.setEnabled(!working);
-        datasourceComboBox.setEnabled(!working);
-        statusLabel.setText(text);
+    private void setStatusText(String text) {
+        statusLabel.setText(text == null ? "" : text);
     }
 
     private DatasourceConfig prototypeDatasource() {
-        DatasourceConfig datasource = new DatasourceConfig();
-        datasource.setName("公司170dify pg库          ");
-        return datasource;
+        DatasourceConfig ds = new DatasourceConfig();
+        ds.setName("公司170dify pg库       ");
+        return ds;
     }
 
     private Dimension calculateDefaultWindowSize() {
-        Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
-        int width = Math.min(1600, Math.max(1280, (int) (screenSize.width * 0.86)));
-        int height = Math.min(950, Math.max(820, (int) (screenSize.height * 0.86)));
-        return new Dimension(Math.min(width, screenSize.width - 80), Math.min(height, screenSize.height - 80));
-    }
-
-    private static class ConfigurationLinkRenderer extends DefaultTableCellRenderer {
-        @Override
-        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
-                                                       boolean hasFocus, int row, int column) {
-            JLabel label = (JLabel) super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-            String text = value == null ? "" : String.valueOf(value);
-            label.setHorizontalAlignment(JLabel.CENTER);
-            if ("编排".equals(text) || "复制链接".equals(text)) {
-                String color = isSelected ? "#FFFFFF" : "#1677CC";
-                label.setText("<html><a style='color:" + color + "' href=''>" + text + "</a></html>");
-                label.setForeground(isSelected ? table.getSelectionForeground() : new java.awt.Color(22, 119, 204));
-            } else {
-                label.setText("");
-            }
-            return label;
-        }
+        Dimension screen = Toolkit.getDefaultToolkit().getScreenSize();
+        int width = Math.min(1600, Math.max(1280, (int) (screen.width * 0.86)));
+        int height = Math.min(960, Math.max(820, (int) (screen.height * 0.86)));
+        return new Dimension(Math.min(width, screen.width - 70), Math.min(height, screen.height - 70));
     }
 }

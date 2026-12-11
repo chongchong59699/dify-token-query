@@ -19,6 +19,10 @@ public class BatchModelReplaceService {
         void onProgress(int completedCount, int totalCount, BatchExecutionResult latestResult);
     }
 
+    public interface CancelChecker {
+        boolean isCancelled();
+    }
+
     private final DifyConsoleClient consoleClient;
     private final AppBackupService backupService;
     private final ModelReplacementEngine engine;
@@ -35,6 +39,14 @@ public class BatchModelReplaceService {
                                               ReplacementOptions options,
                                               Path batchBackupDir,
                                               ProgressListener listener) {
+        return execute(planItems, options, batchBackupDir, listener, null);
+    }
+
+    public List<BatchExecutionResult> execute(List<ReplacementPlanItem> planItems,
+                                              ReplacementOptions options,
+                                              Path batchBackupDir,
+                                              ProgressListener listener,
+                                              CancelChecker cancelChecker) {
         List<BatchExecutionResult> results = new ArrayList<BatchExecutionResult>();
         if (planItems == null || planItems.isEmpty()) {
             return results;
@@ -42,6 +54,20 @@ public class BatchModelReplaceService {
         int total = planItems.size();
         for (int i = 0; i < total; i++) {
             ReplacementPlanItem item = planItems.get(i);
+            if (cancelChecker != null && cancelChecker.isCancelled()) {
+                DifyAppSummary app = item == null ? null : item.getApp();
+                BatchExecutionResult cancelled = new BatchExecutionResult(
+                        app == null ? "" : app.getAppId(),
+                        app == null ? "" : app.getAppName(),
+                        app == null ? "" : app.getMode(),
+                        Status.SKIPPED, 0, false, "", "", "用户已取消执行"
+                );
+                results.add(cancelled);
+                if (listener != null) {
+                    listener.onProgress(i + 1, total, cancelled);
+                }
+                continue;
+            }
             BatchExecutionResult result = executeOne(item, options, batchBackupDir);
             results.add(result);
             if (listener != null) {

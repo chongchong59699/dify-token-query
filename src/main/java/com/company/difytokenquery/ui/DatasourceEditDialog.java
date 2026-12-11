@@ -75,13 +75,15 @@ public class DatasourceEditDialog extends JDialog {
         checkBoxConstraints.insets = new Insets(4, 4, 4, 4);
         formPanel.add(enabledCheckBox, checkBoxConstraints);
 
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
         JButton okButton = new JButton("确定");
         JButton cancelButton = new JButton("取消");
+        UiTheme.stylePrimaryButton(okButton);
+        UiTheme.styleSecondaryButton(cancelButton);
         okButton.addActionListener(e -> onOk());
         cancelButton.addActionListener(e -> dispose());
-        buttonPanel.add(okButton);
         buttonPanel.add(cancelButton);
+        buttonPanel.add(okButton);
 
         setLayout(new BorderLayout());
         add(formPanel, BorderLayout.CENTER);

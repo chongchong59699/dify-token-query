@@ -181,7 +181,10 @@ public class ModelReplacementEngine {
 
         List<ModelSlotChange> changes = new ArrayList<ModelSlotChange>();
         for (ModelRef ref : app.getModelRefs()) {
-            ResolvedTarget resolved = resolveTargetForSlot(app.getAppId(), ref.getSlotKey(), ref.getProvider(), ref.getModelName(), options);
+            ResolvedTarget resolved = resolveTargetForSlot(
+                    app.getAppId(), ref.getSlotKey(), ref.getProvider(), ref.getModelName(),
+                    ref.getCompletionParamsSummary(), options
+            );
             if (resolved == null) {
                 continue;
             }
@@ -355,6 +358,14 @@ public class ModelReplacementEngine {
     public ResolvedTarget resolveTargetForSlot(String appId, String slotKey,
                                                String currentProvider, String currentModelName,
                                                ReplacementOptions options) {
+        return resolveTargetForSlot(appId, slotKey, currentProvider, currentModelName, null, options);
+    }
+
+    /** Resolves target model & param strategy for a slot, allowing same-model updates when completion_params change (e.g. thinking mode). */
+    public ResolvedTarget resolveTargetForSlot(String appId, String slotKey,
+                                               String currentProvider, String currentModelName,
+                                               String currentParamsJson,
+                                               ReplacementOptions options) {
         if (options == null || isBlank(currentProvider) || isBlank(currentModelName)) {
             return null;
         }
@@ -367,15 +378,16 @@ public class ModelReplacementEngine {
             if (target == null || isBlank(target.getProvider()) || isBlank(target.getModelName())) {
                 return null;
             }
-            if (target.isSameModel(currentProvider, currentModelName)) {
-                return null;
-            }
             ParamStrategy strategy = override.getParamStrategy() != null
                     ? override.getParamStrategy()
                     : options.getParamStrategy();
             ThinkingConfig thinking = override.getThinkingConfig() != null
                     ? override.getThinkingConfig()
                     : options.getThinkingConfig();
+            if (target.isSameModel(currentProvider, currentModelName)
+                    && !willParamsChange(currentParamsJson, strategy, thinking)) {
+                return null;
+            }
             return new ResolvedTarget(target, strategy, thinking);
         }
 
@@ -384,7 +396,8 @@ public class ModelReplacementEngine {
             if (target == null || isBlank(target.getProvider()) || isBlank(target.getModelName())) {
                 return null;
             }
-            if (target.isSameModel(currentProvider, currentModelName)) {
+            if (target.isSameModel(currentProvider, currentModelName)
+                    && !willParamsChange(currentParamsJson, options.getParamStrategy(), options.getThinkingConfig())) {
                 return null;
             }
             return new ResolvedTarget(target, options.getParamStrategy(), options.getThinkingConfig());
@@ -398,7 +411,8 @@ public class ModelReplacementEngine {
                     if (target == null || isBlank(target.getProvider()) || isBlank(target.getModelName())) {
                         return null;
                     }
-                    if (target.isSameModel(currentProvider, currentModelName)) {
+                    if (target.isSameModel(currentProvider, currentModelName)
+                            && !willParamsChange(currentParamsJson, options.getParamStrategy(), options.getThinkingConfig())) {
                         return null;
                     }
                     return new ResolvedTarget(target, options.getParamStrategy(), options.getThinkingConfig());
@@ -411,14 +425,31 @@ public class ModelReplacementEngine {
         if (target == null || isBlank(target.getProvider()) || isBlank(target.getModelName())) {
             return null;
         }
-        if (target.isSameModel(currentProvider, currentModelName)) {
-            return null;
-        }
         if (currentProvider.equals(options.getSourceProvider())
                 && currentModelName.equals(options.getSourceModelName())) {
+            if (target.isSameModel(currentProvider, currentModelName)
+                    && !willParamsChange(currentParamsJson, options.getParamStrategy(), options.getThinkingConfig())) {
+                return null;
+            }
             return new ResolvedTarget(target, options.getParamStrategy(), options.getThinkingConfig());
         }
         return null;
+    }
+
+    private boolean willParamsChange(String currentParamsJson, ParamStrategy strategy, ThinkingConfig thinking) {
+        if (currentParamsJson == null) {
+            return false;
+        }
+        try {
+            JsonNode before = isBlank(currentParamsJson) ? objectMapper.createObjectNode() : objectMapper.readTree(currentParamsJson);
+            if (before == null || !before.isObject()) {
+                before = objectMapper.createObjectNode();
+            }
+            ObjectNode after = transformCompletionParams(before, strategy, thinking);
+            return !before.equals(after);
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     private ModelSlotChange mutateStandardModelObject(String appId, String slotKey, String slotLabel,
@@ -427,15 +458,15 @@ public class ModelReplacementEngine {
         String beforeProvider = textOf(modelObj, "provider");
         String beforeModel = textOf(modelObj, "name");
         String beforeMode = textOf(modelObj, "mode");
-        ResolvedTarget resolved = resolveTargetForSlot(appId, slotKey, beforeProvider, beforeModel, options);
+        JsonNode oldParamsNode = modelObj.get("completion_params");
+        String beforeParams = oldParamsNode == null ? "{}" : oldParamsNode.toString();
+        ResolvedTarget resolved = resolveTargetForSlot(appId, slotKey, beforeProvider, beforeModel, beforeParams, options);
         if (resolved == null) {
             return null;
         }
 
         DifyModelOption target = resolved.targetModel;
         String afterMode = resolveTargetMode(target.getModelMode(), beforeMode);
-        JsonNode oldParamsNode = modelObj.get("completion_params");
-        String beforeParams = oldParamsNode == null ? "{}" : oldParamsNode.toString();
         ObjectNode newParamsNode = transformCompletionParams(oldParamsNode, resolved.paramStrategy, resolved.thinkingConfig);
 
         modelObj.put("provider", target.getProvider());
@@ -462,15 +493,15 @@ public class ModelReplacementEngine {
         String beforeProvider = textOf(modelObj, "provider");
         String beforeModel = textOf(modelObj, "model");
         String beforeMode = textOf(modelObj, "mode");
-        ResolvedTarget resolved = resolveTargetForSlot(appId, slotKey, beforeProvider, beforeModel, options);
+        JsonNode oldParamsNode = modelObj.get("completion_params");
+        String beforeParams = oldParamsNode == null ? "{}" : oldParamsNode.toString();
+        ResolvedTarget resolved = resolveTargetForSlot(appId, slotKey, beforeProvider, beforeModel, beforeParams, options);
         if (resolved == null) {
             return null;
         }
 
         DifyModelOption target = resolved.targetModel;
         String afterMode = resolveTargetMode(target.getModelMode(), beforeMode);
-        JsonNode oldParamsNode = modelObj.get("completion_params");
-        String beforeParams = oldParamsNode == null ? "{}" : oldParamsNode.toString();
         ObjectNode newParamsNode = transformCompletionParams(oldParamsNode, resolved.paramStrategy, resolved.thinkingConfig);
 
         modelObj.put("provider", target.getProvider());

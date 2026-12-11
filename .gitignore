@@ -1,5 +1,6 @@
 # IDE
 .idea/
+.openidea/
 *.iml
 .vscode/
 
@@ -8,7 +9,10 @@
 
 # Project docs
 *.md
-!PROJECT_MEMORY.md
+
+# Working / temp output dirs
+outputs/
+work/
 
 # Maven / Java
 target/

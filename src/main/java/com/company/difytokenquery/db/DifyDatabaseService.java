@@ -59,8 +59,8 @@ public class DifyDatabaseService {
         String sql = "select c.ordinal_position, c.column_name, c.data_type, c.udt_name, c.is_nullable, "
                 + "c.column_default, coalesce(pd.description, '') "
                 + "from information_schema.columns c "
-                + "left join pg_catalog.pg_class pc on pc.relname = c.table_name "
-                + "left join pg_catalog.pg_namespace pn on pn.oid = pc.relnamespace and pn.nspname = c.table_schema "
+                + "left join pg_catalog.pg_namespace pn on pn.nspname = c.table_schema "
+                + "left join pg_catalog.pg_class pc on pc.relname = c.table_name and pc.relnamespace = pn.oid "
                 + "left join pg_catalog.pg_attribute pa on pa.attrelid = pc.oid and pa.attname = c.column_name and pa.attnum > 0 "
                 + "left join pg_catalog.pg_description pd on pd.objoid = pa.attrelid and pd.objsubid = pa.attnum "
                 + "where c.table_schema = ? and c.table_name = ? order by c.ordinal_position";

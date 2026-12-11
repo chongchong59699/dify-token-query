@@ -266,4 +266,46 @@ public class ModelReplacementEngineTest {
         assertFalse(n2OmitParams.has("enable_thinking"));
         assertFalse(n2OmitParams.has("reasoning_effort"));
     }
+
+    @Test
+    public void sameModelUpdateShouldApplyWhenThinkingOrParamsChangeAndSkipWhenUnchanged() throws Exception {
+        String draftJson = "{"
+                + "\"hash\":\"h3\","
+                + "\"features\":{},"
+                + "\"environment_variables\":[],"
+                + "\"conversation_variables\":[],"
+                + "\"graph\":{"
+                + "  \"nodes\":["
+                + "    {\"id\":\"n1\",\"data\":{\"type\":\"llm\",\"title\":\"节点1\",\"model\":{\"provider\":\"p1\",\"name\":\"m1\",\"mode\":\"chat\",\"completion_params\":{\"temperature\":0.6,\"enable_thinking\":true}}}}"
+                + "  ],"
+                + "  \"edges\":[]"
+                + "}"
+                + "}";
+        JsonNode draft = mapper.readTree(draftJson);
+        DifyModelOption sameModel = DifyModelOption.simple("p1", "m1", "chat");
+
+        // Same model + no param/thinking change -> skipped
+        ReplacementOptions noopOpts = new ReplacementOptions(
+                "p1", "m1", false, sameModel, ParamStrategy.KEEP_ALL,
+                ThinkingConfig.followStrategy(), false,
+                Collections.<ModelMappingRule>emptyList(),
+                Collections.<String, Map<String, NodeTargetOverride>>emptyMap()
+        );
+        ApplyOutcome noopOut = engine.applyToWorkflowDraft("app-s", draft, noopOpts);
+        assertFalse(noopOut.isChanged());
+
+        // Same model + DISABLE thinking -> applied!
+        ReplacementOptions disableThinkingOpts = new ReplacementOptions(
+                "p1", "m1", false, sameModel, ParamStrategy.KEEP_ALL,
+                new ThinkingConfig(ThinkingMode.DISABLE, ""), false,
+                Collections.<ModelMappingRule>emptyList(),
+                Collections.<String, Map<String, NodeTargetOverride>>emptyMap()
+        );
+        ApplyOutcome appliedOut = engine.applyToWorkflowDraft("app-s", draft, disableThinkingOpts);
+        assertTrue(appliedOut.isChanged());
+        assertEquals(1, appliedOut.getChanges().size());
+        JsonNode params = appliedOut.getPayload().get("graph").get("nodes").get(0).get("data").get("model").get("completion_params");
+        assertFalse(params.get("enable_thinking").asBoolean());
+        assertEquals(0.6, params.get("temperature").asDouble(), 0.0001);
+    }
 }
